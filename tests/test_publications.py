@@ -35,6 +35,24 @@ def test_find_publication(db):
     # find_publication(db,bibcode="2022arXiv220800211G" )
 
 
+def test_find_publication_year(db):
+    ingest_publication(db, reference="Shipp2019", doi="10.3847/1538-4357/ab44bf", ignore_ads=True)
+
+    # The "20" in 2019 is the century, not a match for 2020.
+    assert find_publication(db, reference="Shipp2020") == (False, 0)
+    assert find_publication(db, reference="Ship20") == (False, 0)
+    assert find_publication(db, reference="Shipp2020", doi="10.3847/1538-4357/abbd3c") == (False, 0)
+    assert find_publication(db, reference="Shipp1919") == (False, 0)
+    assert find_publication(db, reference="Ship19") == (True, "Shipp2019")
+    assert find_publication(db, reference="Shipp_2019") == (True, "Shipp2019")
+
+
+@pytest.mark.parametrize("identifier", [{"doi": "10.1234/missing"}, {"bibcode": "2010Missing"}])
+def test_find_publication_no_fuzzy_fallback_with_identifier(db, identifier):
+    # A name and year alone would match Wrig10.
+    assert find_publication(db, reference="Wright_2010", **identifier) == (False, 0)
+
+
 @pytest.mark.skip(reason="Fuzzy matching not perfect yet. #27")
 # TODO: find publication only finds one of the Gaia publications
 def test_find_publication_fuzzy(db):
@@ -123,6 +141,8 @@ def test_search_ads_using_bibcode():
 def test_find_dates_in_reference():
     assert _find_dates_in_reference("Wright_2010") == "10"
     assert _find_dates_in_reference("Refr20") == "20"
+    assert _find_dates_in_reference("Shipp2019a") == "19"
+    assert _find_dates_in_reference("Shipp20190") is None
 
 @pytest.mark.parametrize(
     "input, db_ref",

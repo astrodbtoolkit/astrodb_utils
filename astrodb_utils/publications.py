@@ -27,7 +27,8 @@ def find_publication(
 ):
     """
     Find publications in the database by matching
-    on the publication name,  doi, or bibcode
+    on the publication name, DOI, or bibcode. Only try a fuzzy name
+    match when no DOI or bibcode was supplied.
 
     Parameters
     ----------
@@ -118,7 +119,7 @@ def find_publication(
     logger.debug(f"use_ads: {use_ads}")
 
     # If no matches found, search using first four characters of input name
-    if n_pubs_found == 0 and reference:
+    if n_pubs_found == 0 and reference and not (doi or bibcode):
         shorter_name = reference[:4]
         logger.debug(
             f"No matching publications for {reference}, Trying {shorter_name}."
@@ -144,32 +145,22 @@ def find_publication(
             if logger.parent.level == 10:  # debug
                 pub_search_table.pprint_all()
 
-            two_digit_date = _find_dates_in_reference(reference)
-
-            if two_digit_date:
-                logger.debug(f"Trying to limit using {two_digit_date}")
-                n_pubs_found_short_date = 0
-                pubs_found_short_date = []
-                for pub in pub_search_table["reference"]:
-                    if pub.find(two_digit_date) != -1:
-                        n_pubs_found_short_date += 1
-                        pubs_found_short_date.append(pub)
-                if n_pubs_found_short_date == 1:
-                    logger.debug(
-                        f"Found {n_pubs_found_short_date} matching publications for "
-                        f"{reference} using {shorter_name} and {two_digit_date}"
-                    )
-                    logger.debug(f"{pubs_found_short_date}")
-                    return True, pubs_found_short_date[0]
-                else:
-                    logger.warning(
-                        f"Found {n_pubs_found_short_date} matching publications for "
-                        f"{reference} using {shorter_name} and {two_digit_date}"
-                    )
-                    logger.warning(f"{pubs_found_short_date}")
-                    return False, n_pubs_found_short_date
-            else:
+            year = _find_dates_in_reference(reference, year_digits=4)
+            if not year:
                 return False, n_pubs_found_short
+
+            # Compare full years when available, but allow short names like Wrig10.
+            matches = []
+            for pub in pub_search_table["reference"]:
+                pub_year = _find_dates_in_reference(pub, year_digits=len(year))
+                if pub_year and year.endswith(pub_year):
+                    matches.append(pub)
+
+            if len(matches) == 1:
+                logger.debug(f"Fuzzy match for {reference} using {shorter_name} and {year}: {matches[0]}")
+                return True, matches[0]
+            logger.warning(f"Found {len(matches)} matching publications for {reference}: {matches}")
+            return False, len(matches)
 
     if n_pubs_found == 0 and bibcode and "arXiv" in bibcode and use_ads:
         logger.debug(f"Using ADS to find alt name for {bibcode}")
@@ -436,26 +427,10 @@ def _search_ads(
         return name_add, bibcode_add, doi_add, description
 
 
-def _find_dates_in_reference(reference):
-    #  Try to find numbers in the reference which might be a date
-    dates = re.findall(r"\d+", reference)
-    # try to find a two digit date
-    if len(dates) == 0:
-        logger.debug(f"Could not find a date in {reference}")
-        two_digit_date = None
-    elif len(dates) == 1:
-        if len(dates[0]) == 4:
-            two_digit_date = dates[0][2:]
-        elif len(dates[0]) == 2:
-            two_digit_date = dates[0]
-        else:
-            logger.debug(f"Could not find a two digit date using {dates}")
-            two_digit_date = None
-    else:
-        logger.debug(f"Could not find a two digit date using {dates}")
-        two_digit_date = None
-
-    return two_digit_date
+def _find_dates_in_reference(reference, *, year_digits=2):
+    """Extract a trailing two- or four-digit year, allowing a suffix such as 2019a."""
+    match = re.search(r"(?<!\d)(\d{4}|\d{2})[a-zA-Z]?$", reference)
+    return match.group(1)[-year_digits:] if match else None
 
 
 def get_db_publication(db, reference: str, raise_error: bool = True):
