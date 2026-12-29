@@ -377,8 +377,8 @@ def _search_ads(
         The name of the publication.
     bibcode_add: str
         The bibcode of the publication.
-    doi_add: str
-        The DOI of the publication.
+    doi_add: str or None
+        The first DOI of the publication, if available.
     description: str
         The description of the publication (usually the title).
 
@@ -431,7 +431,7 @@ def _search_ads(
 
         description = article.title[0]
         bibcode_add = article.bibcode
-        doi_add = article.doi[0]
+        doi_add = article.doi[0] if article.doi else None
 
         return name_add, bibcode_add, doi_add, description
 
