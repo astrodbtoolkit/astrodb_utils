@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from astrodb_utils import AstroDBError
@@ -62,6 +64,20 @@ def test_ingest_publication(db):
 
     ingest_publication(db, reference="test10", doi="10.1086/513700", ignore_ads=True)
     assert find_publication(db, reference="test10")[0]  # True
+
+
+@pytest.mark.parametrize(
+    ("dois", "expected"),
+    [(None, None), ([], None), (["10.1234/first", "10.1234/second"], "10.1234/first")],
+)
+def test_search_ads_optional_doi(monkeypatch, dois, expected):
+    article = SimpleNamespace(
+        first_author="Example, A.", year="2022", bibcode="2022BAAS...54e.224F", title=["Example title"], doi=dois
+    )
+    monkeypatch.setattr("astrodb_utils.publications.check_ads_token", lambda: True)
+    monkeypatch.setattr("astrodb_utils.publications.ads.SearchQuery", lambda **kwargs: [article])
+
+    assert _search_ads(article.bibcode, query_type="bibcode") == ("Exam22", article.bibcode, expected, article.title[0])
 
 
 @pytest.mark.skipif(check_ads_token() is False, reason="ADS_TOKEN not set")
