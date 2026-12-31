@@ -54,6 +54,17 @@ def test_ingest_publication_errors(db):
     ingest_publication(db, bibcode="2024ApJ...962..177B", ignore_ads=True)
 
 
+def test_ingest_duplicate_publication_without_raising(db, caplog):
+    result = ingest_publication(db, reference="Refr20", ignore_ads=True, raise_error=False)
+
+    assert result is None
+    assert any(
+        record.levelname == "WARNING" and "similar publication already exists" in record.message
+        for record in caplog.records
+    )
+    assert find_publication(db, bibcode="2020MNRAS.496.1922B") == (True, "Refr20")
+
+
 def test_ingest_publication(db):
     ingest_publication(
         db, reference="test05", bibcode="2024ApJ...962..177B", ignore_ads=True

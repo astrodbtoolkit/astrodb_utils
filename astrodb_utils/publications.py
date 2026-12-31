@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import sqlite3
 from typing import Literal
 
 import ads
@@ -211,6 +212,7 @@ def ingest_publication(
     reference: str = None,
     description: str = None,
     ignore_ads: bool = False,
+    raise_error: bool = True,
 ):
     """
     Adds publication to the database using DOI or ADS Bibcode,
@@ -236,6 +238,9 @@ def ingest_publication(
     ignore_ads: bool (default=False)
         If True, do not use ADS to search for the publication [optional]
         If False, an ADS_TOKEN environment variable must be set.
+    raise_error: bool (default=True)
+        If False, warn and return None instead of raising AstroDBError when
+        the publication already exists.
 
     See Also
     --------
@@ -322,10 +327,13 @@ def ingest_publication(
             "It's possible that a similar publication already exists in database\n"
             "Use find_publication function before adding a new record"
         )
+        if not raise_error and getattr(error.orig, "sqlite_errorcode", None) in (
+            sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY,
+            sqlite3.SQLITE_CONSTRAINT_UNIQUE,
+        ):
+            return exit_function(msg, raise_error=False)
         logger.error(msg)
         raise AstroDBError(msg) from error
-
-    return
 
 
 def check_ads_token():
