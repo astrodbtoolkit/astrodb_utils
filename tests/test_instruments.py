@@ -8,6 +8,52 @@ from astrodb_utils.instruments import (
 )
 
 
+def test_ingest_instrument_metadata(db):
+    keys = dict(telescope="MetadataScope", instrument="Camera", mode="imaging")
+    ingest_instrument(
+        db,
+        **keys,
+        description="Wide-field camera",
+        reference="Refr20",
+        telescope_description="Survey telescope",
+        telescope_reference="Prob83",
+    )
+    # Re-ingesting an existing mode must not overwrite its metadata.
+    ingest_instrument(db, **keys, description="Replacement", reference="Prob83")
+
+    telescope = (
+        db.query(db.Telescopes)
+        .filter(db.Telescopes.c.telescope == keys["telescope"])
+        .table()
+    )
+    assert len(telescope) == 1
+    assert telescope["description"][0] == "Survey telescope"
+    assert telescope["reference"][0] == "Prob83"
+
+    instrument = (
+        db.query(db.Instruments)
+        .filter(db.Instruments.c.telescope == keys["telescope"])
+        .table()
+    )
+    assert len(instrument) == 1
+    assert instrument["description"][0] == "Wide-field camera"
+    assert instrument["reference"][0] == "Refr20"
+
+
+@pytest.mark.parametrize("field", ["reference", "telescope_reference"])
+def test_missing_publication_leaves_no_partial_rows(db, field):
+    telescope = "MissingRefScope"
+    args = {"telescope": telescope, "instrument": "Camera", "mode": "imaging", field: "MissingRef"}
+
+    with pytest.raises(AstroDBError) as error:
+        ingest_instrument(db, **args)
+    assert "MissingRef" in str(error.value)
+    assert ingest_instrument(db, **args, raise_error=False) is None
+
+    for table in (db.Telescopes, db.Instruments):
+        assert len(db.query(table).filter(table.c.telescope == telescope).table()) == 0
+
+
 def test_ingest_instrument(db):
     #  TESTS WHICH SHOULD WORK
 
