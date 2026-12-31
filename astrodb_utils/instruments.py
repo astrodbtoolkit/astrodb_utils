@@ -3,7 +3,7 @@ import logging
 import sqlalchemy.exc
 from sqlalchemy import and_
 
-from astrodb_utils import AstroDBError, exit_function
+from astrodb_utils import exit_function
 
 __all__ = [
     "ingest_instrument",
@@ -13,10 +13,22 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 
-def ingest_instrument(db, *, telescope=None, instrument=None, mode=None, raise_error=True):
+def ingest_instrument(
+    db,
+    *,
+    telescope=None,
+    instrument=None,
+    mode=None,
+    description=None,
+    reference=None,
+    telescope_description=None,
+    telescope_reference=None,
+    raise_error=True,
+):
     """
-    Script to ingest instrumentation
-    TODO: Add option to ingest references for the telescope and instruments
+    Insert a telescope and, if supplied, an instrument and observing mode.
+
+    Metadata is only added to new rows. Existing entries are not updated.
 
     Parameters
     ----------
@@ -25,6 +37,16 @@ def ingest_instrument(db, *, telescope=None, instrument=None, mode=None, raise_e
     telescope: str
     instrument: str
     mode: str
+    description: str, optional
+        Description of the instrument or observing mode.
+    reference: str, optional
+        Existing Publications reference for the instrument or observing mode.
+    telescope_description: str, optional
+        Description of the telescope.
+    telescope_reference: str, optional
+        Existing Publications reference for the telescope.
+    raise_error: bool, optional
+        Raise AstroDBError on failure (default) or log a warning and return.
 
     Returns
     -------
@@ -36,8 +58,7 @@ def ingest_instrument(db, *, telescope=None, instrument=None, mode=None, raise_e
     # Make sure enough inputs are provided
     if telescope is None and (instrument is None or mode is None):
         msg = "Telescope, Instrument, and Mode must be provided"
-        logger.error(msg)
-        raise AstroDBError(msg)
+        return exit_function(msg, raise_error)
 
     msg_search = f"Searching for {telescope}, {instrument}, {mode} in database"
     logger.debug(msg_search)
@@ -65,42 +86,54 @@ def ingest_instrument(db, *, telescope=None, instrument=None, mode=None, raise_e
         logger.info(msg_found)
         return
 
-    # Ingest telescope entry if not already present
+    rows = []
     if telescope is not None and len(telescope_db) == 0:
-        telescope_add = [{"telescope": telescope}]
-        try:
-            with db.engine.connect() as conn:
-                conn.execute(db.Telescopes.insert().values(telescope_add))
-                conn.commit()
-            msg_telescope = f"{telescope} was successfully ingested in the database"
-            logger.info(msg_telescope)
-        except sqlalchemy.exc.IntegrityError as e:  # pylint: disable=invalid-name
-            msg =f"Telescope could not be ingested: {telescope}"
-            logger.error(msg)
-            raise AstroDBError(msg) from e
+        telescope_add = {"telescope": telescope}
+        if telescope_description is not None:
+            telescope_add["description"] = telescope_description
+        if telescope_reference is not None:
+            telescope_add["reference"] = telescope_reference
+        rows.append((db.Telescopes, telescope_add))
 
-    # Ingest instrument+mode (requires telescope) if not already present
     if (
         telescope is not None
         and instrument is not None
         and mode is not None
         and len(mode_db) == 0
     ):
-        instrument_add = [
-            {"instrument": instrument, "mode": mode, "telescope": telescope}
-        ]
-        try:
-            with db.engine.connect() as conn:
-                conn.execute(db.Instruments.insert().values(instrument_add))
-                conn.commit()
-            msg_instrument = f"{telescope}-{instrument}-{mode} was successfully ingested in the database."
-            logger.info(msg_instrument)
-        except sqlalchemy.exc.IntegrityError as e:  # pylint: disable=invalid-name
-            msg = "Instrument/Mode could not be ingested: {telescope}-{instrument}-{mode} "
-            logger.error(msg)
-            raise AstroDBError(msg) from e
+        instrument_add = {"instrument": instrument, "mode": mode, "telescope": telescope}
+        if description is not None:
+            instrument_add["description"] = description
+        if reference is not None:
+            instrument_add["reference"] = reference
+        rows.append((db.Instruments, instrument_add))
 
-    return
+    if not rows:
+        return
+
+    # Validate only references that will be inserted, even if SQLite foreign keys are off.
+    for _, values in rows:
+        ref = values.get("reference")
+        if ref is not None:
+            publication = (
+                db.query(db.Publications)
+                .filter(db.Publications.c.reference == ref)
+                .table()
+            )
+            if len(publication) == 0:
+                return exit_function(f"Reference {ref!r} not found in Publications", raise_error)
+
+    # A failed instrument insert must not leave behind a new telescope.
+    try:
+        with db.engine.connect() as conn:
+            for table, values in rows:
+                conn.execute(table.insert().values([values]))
+            conn.commit()
+    except sqlalchemy.exc.IntegrityError:
+        msg = f"Could not ingest telescope {telescope}, instrument {instrument}, mode {mode}"
+        return exit_function(msg, raise_error)
+
+    logger.info("Ingested %d new entries for telescope %s", len(rows), telescope)
 
 
 def get_db_instrument(db, instrument=None, mode=None, telescope=None):
